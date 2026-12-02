@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'api_service.dart';
 
 void main() => runApp(const RagamNusaApp());
@@ -16,6 +18,7 @@ const List<String> ragamNusaCategories = [
   'Properti Event & Wedding',
   'Properti Kuliner',
   'Perlengkapan Workshop Kriya',
+  'Transportasi Tradisional',
 ];
 
 // Data wilayah contoh. Untuk produksi, gunakan API/database wilayah Indonesia.
@@ -32,6 +35,31 @@ const Map<String, List<String>> wilayahIndonesia = {
   'Kalimantan Barat': ['Pontianak', 'Singkawang', 'Kubu Raya'],
 };
 final List<String> daftarProvinsi = wilayahIndonesia.keys.toList()..sort();
+
+List<String> _decodeProductPhotos(Map<String, String> product) {
+  final raw = product['photosBase64'];
+  if (raw != null && raw.isNotEmpty) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded.whereType<String>().where((v) => v.isNotEmpty).toList();
+      }
+    } catch (_) {
+      // Jika data foto lama tidak berbentuk JSON, gunakan foto tunggal di bawah.
+    }
+  }
+  final oldPhoto = product['imageBase64'] ?? '';
+  return oldPhoto.isEmpty ? <String>[] : <String>[oldPhoto];
+}
+
+String? _provinceForCity(String? city) {
+  if (city == null || city.isEmpty) return null;
+  for (final entry in wilayahIndonesia.entries) {
+    if (entry.value.contains(city)) return entry.key;
+  }
+  return null;
+}
+
 
 
 class RagamNusaApp extends StatelessWidget {
@@ -834,20 +862,46 @@ class RenterDashboard extends StatelessWidget {
       const SizedBox(height: 12),
       SizedBox(
         height: 230,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          children: const [
-            _ProductMiniCard(title: 'Paket Busana Adat Bali', category: 'Pakaian Adat', price: 'Rp150.000', location: 'Denpasar', imageUrl: 'https://images.unsplash.com/photo-1590736969955-71cc94901144?w=600'),
-            SizedBox(width: 12),
-            _ProductMiniCard(title: 'Gamelan Mini', category: 'Alat Musik Tradisional', price: 'Rp250.000', location: 'Yogyakarta', imageUrl: 'https://images.unsplash.com/photo-1511379938547-c1f69419868d?w=600'),
-            SizedBox(width: 12),
-            _ProductMiniCard(title: 'Gebyok Pelaminan Jawa', category: 'Properti Event & Wedding', price: 'Rp750.000', location: 'Surakarta', imageUrl: 'https://images.unsplash.com/photo-1519741497674-611481863552?w=600'),
-            SizedBox(width: 12),
-            _ProductMiniCard(title: 'Set Alat Saji Tumpeng', category: 'Properti Kuliner', price: 'Rp100.000', location: 'Yogyakarta', imageUrl: 'https://images.unsplash.com/photo-1547592180-85f173990554?w=600'),
-            SizedBox(width: 12),
-            _ProductMiniCard(title: 'Paket Alat Membatik', category: 'Perlengkapan Workshop Kriya', price: 'Rp125.000', location: 'Pekalongan', imageUrl: 'https://images.unsplash.com/photo-1452860606245-08befc0ff44b?w=600'),
-            SizedBox(width: 12),
-          ],
+        child: FutureBuilder<List<dynamic>>(
+          future: ApiService.getProducts(),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(child: CircularProgressIndicator(color: kayu));
+            }
+            final products = snapshot.data ?? [];
+            if (products.isEmpty) {
+              return Container(
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: const Text('Belum ada produk di database.',
+                    style: TextStyle(color: teks, fontWeight: FontWeight.bold)),
+              );
+            }
+            return ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: products.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 12),
+              itemBuilder: (context, index) {
+                final item = products[index];
+                final photos = item['photos'] as List<dynamic>?;
+                final imageUrl = (photos != null && photos.isNotEmpty)
+                    ? photos[0]
+                    : 'https://images.unsplash.com/photo-1590736969955-71cc94901144?w=600';
+
+                return _ProductMiniCard(
+                  title: item['name'] ?? '',
+                  category: item['category_name'] ?? 'Pakaian Adat',
+                  price: 'Rp${item['price_per_day'] ?? 0}',
+                  location: item['location'] ?? 'Indonesia',
+                  imageUrl: imageUrl,
+                  imageUrls: photos?.whereType<String>().toList() ?? [imageUrl],
+                );
+              },
+            );
+          },
         ),
       ),
     ],
@@ -883,26 +937,30 @@ class _CategoryTile extends StatelessWidget {
 
 class _ProductMiniCard extends StatelessWidget {
   final String title, category, price, location, imageUrl;
-  const _ProductMiniCard({required this.title, required this.category, required this.price, required this.location, required this.imageUrl});
+  final List<String> imageUrls;
+  const _ProductMiniCard({required this.title, required this.category, required this.price, required this.location, required this.imageUrl, this.imageUrls = const []});
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 158,
-    child: InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ProductDetailPage(title: title, category: category, price: price, location: location, imageUrl: imageUrl))),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(14),
-          child: Image.network(imageUrl, height: 125, width: 158, fit: BoxFit.cover,
-            errorBuilder: (context, error, stackTrace) => Container(height: 125, color: const Color(0xFFE8D9C7), child: const Center(child: Icon(Icons.checkroom_outlined, size: 42, color: kayu)))),
-        ),
-        const SizedBox(height: 7),
-        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, color: teks)),
-        Text('$price/hari', style: const TextStyle(color: kayu, fontWeight: FontWeight.bold, fontSize: 12)),
-        Row(children: [const Icon(Icons.location_on_outlined, size: 13, color: terracotta), Expanded(child: Text(location, style: const TextStyle(fontSize: 11, color: teks)))]),
-      ]),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final photos = imageUrls.isNotEmpty ? imageUrls : [imageUrl];
+    return SizedBox(
+      width: 158,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ProductDetailPage(title: title, category: category, price: price, location: location, imageUrl: imageUrl, imageUrls: photos))),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: Image.network(imageUrl, height: 125, width: 158, fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) => Container(height: 125, color: const Color(0xFFE8D9C7), child: const Center(child: Icon(Icons.checkroom_outlined, size: 42, color: kayu)))),
+          ),
+          const SizedBox(height: 7),
+          Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, color: teks)),
+          Text('$price/hari', style: const TextStyle(color: kayu, fontWeight: FontWeight.bold, fontSize: 12)),
+          Row(children: [const Icon(Icons.location_on_outlined, size: 13, color: terracotta), Expanded(child: Text(location, style: const TextStyle(fontSize: 11, color: teks)))]),
+        ]),
+      ),
+    );
+  }
 }
 
 class _CatalogItem {
@@ -995,6 +1053,7 @@ class _ExplorePageState extends State<ExplorePage> {
 
 class _ExploreProduct extends StatelessWidget {
   final String title, category, price, location, imageUrl, province, store;
+  final List<String> imageUrls;
   final double rating;
 
   const _ExploreProduct({
@@ -1003,6 +1062,7 @@ class _ExploreProduct extends StatelessWidget {
     required this.price,
     required this.location,
     required this.imageUrl,
+    this.imageUrls = const [],
     this.province = '',
     this.store = 'Toko Budaya',
     this.rating = 4.8,
@@ -1024,6 +1084,7 @@ class _ExploreProduct extends StatelessWidget {
               price: price,
               location: location,
               imageUrl: imageUrl,
+              imageUrls: imageUrls.isNotEmpty ? imageUrls : [imageUrl],
             ),
           ),
         ),
@@ -1159,41 +1220,143 @@ String _rentalCareForCategory(String category) {
   }
 }
 
-class ProductDetailPage extends StatelessWidget {
+class ProductDetailPage extends StatefulWidget {
   final String title, category, price, location, imageUrl;
-  const ProductDetailPage({super.key, required this.title, required this.category, required this.price, required this.location, required this.imageUrl});
+  final List<String> imageUrls;
+  const ProductDetailPage({
+    super.key,
+    required this.title,
+    required this.category,
+    required this.price,
+    required this.location,
+    required this.imageUrl,
+    this.imageUrls = const [],
+  });
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: gading,
-    appBar: AppBar(backgroundColor: gading, title: const Text('Detail Produk')),
-    body: ListView(padding: const EdgeInsets.all(18), children: [
-      ClipRRect(borderRadius: BorderRadius.circular(20), child: Image.network(imageUrl, height: 280, fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) => Container(height: 280, color: const Color(0xFFE8D9C7), child: const Icon(Icons.checkroom_outlined, size: 80, color: kayu)))),
-      const SizedBox(height: 17),
-      Text(title, style: const TextStyle(fontSize: 25, fontWeight: FontWeight.w900, color: teks)),
-      Text(category, style: const TextStyle(color: terracotta)),
-      const SizedBox(height: 10),
-      Text('$price / hari', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: kayu)),
-      const SizedBox(height: 8),
-      Text('⌖  $location  ·  Tersedia untuk disewa', style: const TextStyle(color: teks)),
-      const SizedBox(height: 18),
-      const Text('Deskripsi', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-      const SizedBox(height: 6),
-      const Text('Produk budaya pilihan untuk melengkapi acara, pentas seni, pemotretan, atau kegiatan spesialmu.', style: TextStyle(height: 1.5)),
-      const SizedBox(height: 16),
-      Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: const Color(0xFFEDE2D0), borderRadius: BorderRadius.circular(16)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Informasi sebelum menyewa', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: kayu)),
-        const SizedBox(height: 8),
-        Text(_rentalCareForCategory(category), style: const TextStyle(color: teks, height: 1.45)),
-        const SizedBox(height: 8),
-        const Text('Pengiriman, ongkir, kebutuhan pemasangan, dan ketersediaan akhir perlu dikonfirmasi dengan pemilik. Deposit mengikuti ketentuan produk dan dikembalikan setelah pemeriksaan barang.', style: TextStyle(color: teks, fontSize: 12, height: 1.4)),
-      ])),
-      const SizedBox(height: 22),
-      PrimaryButton('Pilih Tanggal Sewa', () => Navigator.push(context, MaterialPageRoute(builder: (_) => RentalCalendarPage(title: title, price: price)))),
-      const SizedBox(height: 10),
-      PrimaryButton('Chat Pemilik', () { final thread = getOrCreateRagamNusaChat(title); Navigator.push(context, MaterialPageRoute(builder: (_) => ChatConversationPage(thread: thread, isOwner: false))); }, outline: true),
-    ]),
-  );
+  State<ProductDetailPage> createState() => _ProductDetailPageState();
+}
+
+class _ProductDetailPageState extends State<ProductDetailPage> {
+  final PageController _photoController = PageController();
+  int _currentPhoto = 0;
+
+  @override
+  void dispose() {
+    _photoController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final photos = widget.imageUrls.isNotEmpty ? widget.imageUrls : [widget.imageUrl];
+    return Scaffold(
+      backgroundColor: gading,
+      appBar: AppBar(backgroundColor: gading, title: const Text('Detail Produk')),
+      body: ListView(
+        padding: const EdgeInsets.all(18),
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: SizedBox(
+              height: 280,
+              child: Stack(children: [
+                PageView.builder(
+                  controller: _photoController,
+                  itemCount: photos.length,
+                  onPageChanged: (index) => setState(() => _currentPhoto = index),
+                  itemBuilder: (context, index) => Image.network(
+                    photos[index], width: double.infinity, height: 280, fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) => Container(
+                      color: const Color(0xFFE8D9C7),
+                      child: const Center(child: Icon(Icons.checkroom_outlined, size: 80, color: kayu)),
+                    ),
+                  ),
+                ),
+                if (photos.length > 1)
+                  Positioned(
+                    left: 10, right: 10, bottom: 10,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        _galleryArrow(icon: Icons.chevron_left, onTap: () {
+                          final previous = (_currentPhoto - 1 + photos.length) % photos.length;
+                          _photoController.animateToPage(previous, duration: const Duration(milliseconds: 250), curve: Curves.easeInOut);
+                        }),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(color: Colors.black.withValues(alpha: .58), borderRadius: BorderRadius.circular(20)),
+                          child: Text('${_currentPhoto + 1} / ${photos.length}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+                        ),
+                        _galleryArrow(icon: Icons.chevron_right, onTap: () {
+                          final next = (_currentPhoto + 1) % photos.length;
+                          _photoController.animateToPage(next, duration: const Duration(milliseconds: 250), curve: Curves.easeInOut);
+                        }),
+                      ],
+                    ),
+                  ),
+              ]),
+            ),
+          ),
+          if (photos.length > 1) ...[
+            const SizedBox(height: 9),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: List.generate(photos.length, (index) => AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                width: _currentPhoto == index ? 19 : 7,
+                height: 7,
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                decoration: BoxDecoration(
+                  color: _currentPhoto == index ? kayu : kayu.withValues(alpha: .25),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              )),
+            ),
+          ],
+          const SizedBox(height: 17),
+          Text(widget.title, style: const TextStyle(fontSize: 25, fontWeight: FontWeight.w900, color: teks)),
+          Text(widget.category, style: const TextStyle(color: terracotta)),
+          const SizedBox(height: 10),
+          Text('${widget.price} / hari', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: kayu)),
+          const SizedBox(height: 8),
+          Text('⌖  ${widget.location}  ·  Tersedia untuk disewa', style: const TextStyle(color: teks)),
+          const SizedBox(height: 18),
+          const Text('Deskripsi', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 6),
+          const Text('Produk budaya pilihan untuk melengkapi acara, pentas seni, pemotretan, atau kegiatan spesialmu.', style: TextStyle(height: 1.5)),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(15),
+            decoration: BoxDecoration(color: const Color(0xFFEDE2D0), borderRadius: BorderRadius.circular(16)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Informasi sebelum menyewa', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: kayu)),
+              const SizedBox(height: 8),
+              Text(_rentalCareForCategory(widget.category), style: const TextStyle(color: teks, height: 1.45)),
+              const SizedBox(height: 8),
+              const Text('Pengiriman, ongkir, kebutuhan pemasangan, dan ketersediaan akhir perlu dikonfirmasi dengan pemilik. Deposit mengikuti ketentuan produk dan dikembalikan setelah pemeriksaan barang.', style: TextStyle(color: teks, fontSize: 12, height: 1.4)),
+            ]),
+          ),
+          const SizedBox(height: 22),
+          PrimaryButton('Pilih Tanggal Sewa', () => Navigator.push(context, MaterialPageRoute(builder: (_) => RentalCalendarPage(title: widget.title, price: widget.price)))),
+          const SizedBox(height: 10),
+          PrimaryButton('Chat Pemilik', () { final thread = getOrCreateRagamNusaChat(widget.title); Navigator.push(context, MaterialPageRoute(builder: (_) => ChatConversationPage(thread: thread, isOwner: false))); }, outline: true),
+        ],
+      ),
+    );
+  }
+
+  Widget _galleryArrow({required IconData icon, required VoidCallback onTap}) {
+    return Material(
+      color: Colors.black.withValues(alpha: .45),
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: Padding(padding: const EdgeInsets.all(5), child: Icon(icon, color: Colors.white, size: 25)),
+      ),
+    );
+  }
 }
 
 class RentalCalendarPage extends StatefulWidget {
@@ -1287,121 +1450,615 @@ class _OwnerHomePageState extends State<OwnerHomePage> {
     {'customer': 'Rina Kartika', 'product': 'Paket Alat Membatik', 'date': '12–14 Okt 2026', 'total': '225000', 'status': 'Sedang Disewa'},
   ];
 
+
   Future<void> editProduct(Map<String, String> product) async {
     final name = TextEditingController(text: product['name'] ?? '');
-    final price = TextEditingController(text: _formatRibuan(product['price'] ?? ''));
+    final price = TextEditingController(
+      text: _formatRibuan(product['price'] ?? ''),
+    );
     final stock = TextEditingController(text: product['stock'] ?? '1');
-    final deposit = TextEditingController(text: _formatRibuan(product['deposit'] ?? '0'));
-    final location = TextEditingController(text: product['location'] ?? '');
-    final description = TextEditingController(text: product['description'] ?? '');
+    final deposit = TextEditingController(
+      text: _formatRibuan(product['deposit'] ?? '0'),
+    );
+    final description = TextEditingController(
+      text: product['description'] ?? '',
+    );
+
     String category = product['category'] ?? 'Pakaian Adat';
     String condition = product['condition'] ?? 'Sangat baik';
+
+    String? selectedProvince = product['province'];
+    String? selectedCity = product['location'];
+
+    if (selectedProvince == null ||
+        !((wilayahIndonesia[selectedProvince] ?? <String>[])
+            .contains(selectedCity))) {
+      selectedProvince = _provinceForCity(selectedCity);
+    }
+    if (selectedProvince == null ||
+        !((wilayahIndonesia[selectedProvince] ?? <String>[])
+            .contains(selectedCity))) {
+      selectedCity = null;
+    }
+
+    final selectedPhotos = _decodeProductPhotos(product);
+
+    Widget photoPreview(void Function(void Function()) setDialogState) {
+      if (selectedPhotos.isEmpty) {
+        return Container(
+          height: 105,
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: const Color(0xFFE8D9C7),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: const Center(
+            child: Text(
+              'Belum ada foto produk',
+              style: TextStyle(color: kayu),
+            ),
+          ),
+        );
+      }
+
+      return SizedBox(
+        height: 112,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          itemCount: selectedPhotos.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 9),
+          itemBuilder: (context, index) => Stack(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.memory(
+                  base64Decode(selectedPhotos[index]),
+                  width: 104,
+                  height: 104,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => Container(
+                    width: 104,
+                    height: 104,
+                    color: const Color(0xFFE8D9C7),
+                    child: const Icon(Icons.broken_image_outlined, color: kayu),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 3,
+                right: 3,
+                child: Material(
+                  color: Colors.white,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () => setDialogState(
+                      () => selectedPhotos.removeAt(index),
+                    ),
+                    child: const Padding(
+                      padding: EdgeInsets.all(4),
+                      child: Icon(
+                        Icons.close,
+                        size: 17,
+                        color: Colors.redAccent,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     final result = await showDialog<Map<String, String>>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(builder: (context, setDialogState) => AlertDialog(
-        backgroundColor: gading,
-        title: const Text('Edit Produk', style: TextStyle(color: kayu, fontWeight: FontWeight.w900)),
-        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: name, decoration: const InputDecoration(labelText: 'Nama produk')),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String>(initialValue: category, decoration: const InputDecoration(labelText: 'Kategori'),
-            items: ragamNusaCategories.map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
-            onChanged: (v) => setDialogState(() => category = v ?? category)),
-          const SizedBox(height: 10),
-          TextField(controller: price, keyboardType: TextInputType.number, inputFormatters: [NominalRupiahInputFormatter()], decoration: const InputDecoration(labelText: 'Harga sewa per hari', prefixText: 'Rp ', helperText: 'Contoh: 20.000')),
-          const SizedBox(height: 10),
-          TextField(controller: stock, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Stok tersedia')),
-          const SizedBox(height: 10),
-          TextField(controller: deposit, keyboardType: TextInputType.number, inputFormatters: [NominalRupiahInputFormatter()], decoration: const InputDecoration(labelText: 'Deposit', prefixText: 'Rp ')),
-          const SizedBox(height: 10),
-          TextField(controller: location, decoration: const InputDecoration(labelText: 'Kota/Kabupaten toko')),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String>(initialValue: condition, decoration: const InputDecoration(labelText: 'Kondisi barang'),
-            items: const ['Sangat baik', 'Baik', 'Cukup baik'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
-            onChanged: (v) => setDialogState(() => condition = v ?? condition)),
-          const SizedBox(height: 10),
-          TextField(controller: description, maxLines: 3, decoration: const InputDecoration(labelText: 'Deskripsi')),
-        ])),
-        actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Batal')),
-          FilledButton(style: FilledButton.styleFrom(backgroundColor: kayu), onPressed: () {
-            final stockValue = int.tryParse(stock.text.trim());
-            if (name.text.trim().isEmpty || _parseNominal(price.text) <= 0 || stockValue == null || stockValue < 0) {
-              notice(dialogContext, 'Isi nama dan harga dengan benar. Stok harus 0 atau lebih.'); return;
-            }
-            Navigator.pop(dialogContext, {'name': name.text.trim(), 'category': category,
-              'price': _parseNominal(price.text).toString(), 'stock': stockValue.toString(),
-              'deposit': _parseNominal(deposit.text).toString(), 'condition': condition,
-              'location': location.text.trim(), 'description': description.text.trim(),
-              'status': stockValue == 0 ? 'Stok habis' : (product['status'] == 'Disembunyikan' ? 'Disembunyikan' : 'Tersedia')});
-          }, child: const Text('Simpan perubahan'))],
-      )),
-    );
-    if (result != null && mounted) { product
-      ..clear()
-      ..addAll(result); setState(() {}); }
-    name.dispose(); price.dispose(); stock.dispose(); deposit.dispose(); location.dispose(); description.dispose();
-  }
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          backgroundColor: gading,
+          title: const Text(
+            'Edit Produk',
+            style: TextStyle(color: kayu, fontWeight: FontWeight.w900),
+          ),
+          content: SizedBox(
+            width: MediaQuery.of(dialogContext).size.width < 500
+                ? MediaQuery.of(dialogContext).size.width * 0.80
+                : 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  photoPreview(setDialogState),
+                  const SizedBox(height: 7),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '${selectedPhotos.length} foto · minimal 5 foto',
+                      style: const TextStyle(
+                        color: Color(0xFF78695D),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        try {
+                          final images = await ImagePicker().pickMultiImage(
+                            imageQuality: 80,
+                          );
+                          if (images.isEmpty || !dialogContext.mounted) return;
 
+                          final encoded = <String>[];
+                          for (final image in images) {
+                            encoded.add(base64Encode(await image.readAsBytes()));
+                          }
+                          if (!dialogContext.mounted) return;
+
+                          setDialogState(() => selectedPhotos.addAll(encoded));
+                        } catch (error) {
+                          if (!dialogContext.mounted) return;
+                          notice(dialogContext, 'Gagal memilih foto: $error');
+                        }
+                      },
+                      icon: const Icon(Icons.add_photo_alternate_outlined),
+                      label: const Text('Tambah / Ganti Foto'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: kayu,
+                        side: const BorderSide(color: kayu),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: name,
+                    decoration: const InputDecoration(labelText: 'Nama produk'),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: category,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Kategori'),
+                    items: ragamNusaCategories
+                        .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+                        .toList(),
+                    onChanged: (v) =>
+                        setDialogState(() => category = v ?? category),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: price,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [NominalRupiahInputFormatter()],
+                    decoration: const InputDecoration(
+                      labelText: 'Harga sewa per hari',
+                      prefixText: 'Rp ',
+                      helperText: 'Contoh: 20.000',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: stock,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Stok tersedia'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: deposit,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [NominalRupiahInputFormatter()],
+                    decoration: const InputDecoration(
+                      labelText: 'Deposit',
+                      prefixText: 'Rp ',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedProvince,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Provinsi toko',
+                      prefixIcon: Icon(Icons.map_outlined),
+                    ),
+                    items: daftarProvinsi
+                        .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+                        .toList(),
+                    onChanged: (v) => setDialogState(() {
+                      selectedProvince = v;
+                      selectedCity = null;
+                    }),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedCity,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Kota/Kabupaten toko',
+                      prefixIcon: Icon(Icons.location_city_outlined),
+                    ),
+                    items: (selectedProvince == null
+                            ? <String>[]
+                            : wilayahIndonesia[selectedProvince] ?? <String>[])
+                        .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+                        .toList(),
+                    onChanged: selectedProvince == null
+                        ? null
+                        : (v) => setDialogState(() => selectedCity = v),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: condition,
+                    decoration: const InputDecoration(labelText: 'Kondisi barang'),
+                    items: const ['Sangat baik', 'Baik', 'Cukup baik']
+                        .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+                        .toList(),
+                    onChanged: (v) =>
+                        setDialogState(() => condition = v ?? condition),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: description,
+                    maxLines: 3,
+                    decoration: const InputDecoration(labelText: 'Deskripsi'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: kayu),
+              onPressed: () {
+                final stockValue = int.tryParse(stock.text.trim());
+                if (name.text.trim().isEmpty ||
+                    _parseNominal(price.text) <= 0 ||
+                    stockValue == null ||
+                    stockValue < 0) {
+                  notice(
+                    dialogContext,
+                    'Isi nama dan harga dengan benar. Stok harus 0 atau lebih.',
+                  );
+                  return;
+                }
+                if (selectedPhotos.length < 5) {
+                  notice(dialogContext, 'Produk harus memiliki minimal 5 foto.');
+                  return;
+                }
+                if (selectedProvince == null || selectedCity == null) {
+                  notice(dialogContext, 'Pilih provinsi dan kota/kabupaten toko.');
+                  return;
+                }
+
+                Navigator.pop(dialogContext, {
+                  'name': name.text.trim(),
+                  'category': category,
+                  'price': _parseNominal(price.text).toString(),
+                  'stock': stockValue.toString(),
+                  'deposit': _parseNominal(deposit.text).toString(),
+                  'condition': condition,
+                  'province': selectedProvince!,
+                  'location': selectedCity!,
+                  'description': description.text.trim(),
+                  'photosBase64': jsonEncode(selectedPhotos),
+                  'imageBase64': selectedPhotos.first,
+                  'status': stockValue == 0
+                      ? 'Stok habis'
+                      : (product['status'] == 'Disembunyikan'
+                          ? 'Disembunyikan'
+                          : 'Tersedia'),
+                });
+              },
+              child: const Text('Simpan perubahan'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (result != null && mounted) {
+      product
+        ..clear()
+        ..addAll(result);
+      setState(() {});
+    }
+
+    name.dispose();
+    price.dispose();
+    stock.dispose();
+    deposit.dispose();
+    description.dispose();
+  }
 
   void addProduct() async {
     final nameController = TextEditingController();
     final priceController = TextEditingController();
     final stockController = TextEditingController(text: '1');
     final depositController = TextEditingController(text: '0');
-    final locationController = TextEditingController();
     final descriptionController = TextEditingController();
+
     String condition = 'Sangat baik';
     String category = 'Pakaian Adat';
+    String? selectedProvince;
+    String? selectedCity;
+    final selectedPhotos = <String>[];
+
+    Widget photoPreview(void Function(void Function()) setDialogState) {
+      if (selectedPhotos.isEmpty) {
+        return Container(
+          height: 105,
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: const Color(0xFFE8D9C7),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: const Center(
+            child: Text(
+              'Pilih minimal 5 foto produk',
+              style: TextStyle(color: kayu),
+            ),
+          ),
+        );
+      }
+
+      return SizedBox(
+        height: 112,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          itemCount: selectedPhotos.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 9),
+          itemBuilder: (context, index) => Stack(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.memory(
+                  base64Decode(selectedPhotos[index]),
+                  width: 104,
+                  height: 104,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => Container(
+                    width: 104,
+                    height: 104,
+                    color: const Color(0xFFE8D9C7),
+                    child: const Icon(Icons.broken_image_outlined, color: kayu),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 3,
+                right: 3,
+                child: Material(
+                  color: Colors.white,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () => setDialogState(
+                      () => selectedPhotos.removeAt(index),
+                    ),
+                    child: const Padding(
+                      padding: EdgeInsets.all(4),
+                      child: Icon(
+                        Icons.close,
+                        size: 17,
+                        color: Colors.redAccent,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     final result = await showDialog<Map<String, String>>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(builder: (context, setDialogState) =>
-        AlertDialog(
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
           backgroundColor: gading,
-          title: const Text('Tambah Produk', style: TextStyle(color: kayu, fontWeight: FontWeight.w900)),
-          content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(controller: nameController, decoration: const InputDecoration(labelText: 'Nama produk')),
-            const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              initialValue: category,
-              decoration: const InputDecoration(labelText: 'Kategori'),
-              items: ragamNusaCategories
-                .map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
-              onChanged: (v) => setDialogState(() => category = v ?? category),
+          title: const Text(
+            'Tambah Produk',
+            style: TextStyle(color: kayu, fontWeight: FontWeight.w900),
+          ),
+          content: SizedBox(
+            width: MediaQuery.of(dialogContext).size.width < 500
+                ? MediaQuery.of(dialogContext).size.width * 0.80
+                : 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  photoPreview(setDialogState),
+                  const SizedBox(height: 7),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '${selectedPhotos.length} foto dipilih · minimal 5 foto',
+                      style: const TextStyle(
+                        color: Color(0xFF78695D),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        try {
+                          final images = await ImagePicker().pickMultiImage(
+                            imageQuality: 80,
+                          );
+                          if (images.isEmpty || !dialogContext.mounted) return;
+
+                          final encoded = <String>[];
+                          for (final image in images) {
+                            encoded.add(base64Encode(await image.readAsBytes()));
+                          }
+                          if (!dialogContext.mounted) return;
+
+                          setDialogState(() => selectedPhotos.addAll(encoded));
+                        } catch (error) {
+                          if (!dialogContext.mounted) return;
+                          notice(dialogContext, 'Gagal memilih foto: $error');
+                        }
+                      },
+                      icon: const Icon(Icons.add_photo_alternate_outlined),
+                      label: const Text('Pilih Beberapa Foto'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: kayu,
+                        side: const BorderSide(color: kayu),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: nameController,
+                    decoration: const InputDecoration(labelText: 'Nama produk'),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: category,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Kategori'),
+                    items: ragamNusaCategories
+                        .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+                        .toList(),
+                    onChanged: (v) =>
+                        setDialogState(() => category = v ?? category),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: priceController,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [NominalRupiahInputFormatter()],
+                    decoration: const InputDecoration(
+                      labelText: 'Harga sewa per hari',
+                      prefixText: 'Rp ',
+                      hintText: '20.000',
+                      helperText: 'Contoh: 20.000 atau 1.500.000',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: stockController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Stok'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: depositController,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [NominalRupiahInputFormatter()],
+                    decoration: const InputDecoration(
+                      labelText: 'Deposit (opsional)',
+                      prefixText: 'Rp ',
+                      hintText: '0',
+                      helperText: 'Boleh dikosongkan jika tanpa deposit',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedProvince,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Provinsi toko',
+                      prefixIcon: Icon(Icons.map_outlined),
+                    ),
+                    items: daftarProvinsi
+                        .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+                        .toList(),
+                    onChanged: (v) => setDialogState(() {
+                      selectedProvince = v;
+                      selectedCity = null;
+                    }),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedCity,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Kota/Kabupaten toko',
+                      prefixIcon: Icon(Icons.location_city_outlined),
+                    ),
+                    items: (selectedProvince == null
+                            ? <String>[]
+                            : wilayahIndonesia[selectedProvince] ?? <String>[])
+                        .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+                        .toList(),
+                    onChanged: selectedProvince == null
+                        ? null
+                        : (v) => setDialogState(() => selectedCity = v),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: condition,
+                    decoration:
+                        const InputDecoration(labelText: 'Kondisi barang'),
+                    items: const ['Sangat baik', 'Baik', 'Cukup baik']
+                        .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+                        .toList(),
+                    onChanged: (v) =>
+                        setDialogState(() => condition = v ?? condition),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: descriptionController,
+                    maxLines: 2,
+                    decoration: const InputDecoration(labelText: 'Deskripsi'),
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 10),
-            TextField(controller: priceController, keyboardType: TextInputType.number, inputFormatters: [NominalRupiahInputFormatter()], decoration: const InputDecoration(labelText: 'Harga sewa per hari', prefixText: 'Rp ', hintText: '20.000', helperText: 'Contoh: 20.000 atau 1.500.000')),
-            const SizedBox(height: 10),
-            TextField(controller: stockController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Stok')),
-            const SizedBox(height: 10),
-            TextField(controller: depositController, keyboardType: TextInputType.number, inputFormatters: [NominalRupiahInputFormatter()], decoration: const InputDecoration(labelText: 'Deposit (opsional)', prefixText: 'Rp ', hintText: '0', helperText: 'Boleh dikosongkan jika tanpa deposit')),
-            const SizedBox(height: 10),
-            TextField(controller: locationController, decoration: const InputDecoration(labelText: 'Kota/Kabupaten toko')),
-            const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              initialValue: condition,
-              decoration: const InputDecoration(labelText: 'Kondisi barang'),
-              items: const ['Sangat baik', 'Baik', 'Cukup baik']
-                  .map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
-              onChanged: (v) => setDialogState(() => condition = v ?? condition),
-            ),
-            const SizedBox(height: 10),
-            TextField(controller: descriptionController, maxLines: 2, decoration: const InputDecoration(labelText: 'Deskripsi')),
-          ])),
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Batal')),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Batal'),
+            ),
             FilledButton(
               style: FilledButton.styleFrom(backgroundColor: kayu),
               onPressed: () {
-                if (nameController.text.trim().isEmpty || _parseNominal(priceController.text) <= 0 || (int.tryParse(stockController.text) ?? 0) <= 0) {
-                  notice(dialogContext, 'Isi nama, harga, dan stok dengan benar.');
+                final stockValue = int.tryParse(stockController.text.trim());
+                if (nameController.text.trim().isEmpty ||
+                    _parseNominal(priceController.text) <= 0 ||
+                    stockValue == null ||
+                    stockValue <= 0) {
+                  notice(
+                    dialogContext,
+                    'Isi nama, harga, dan stok dengan benar.',
+                  );
                   return;
                 }
+                if (selectedPhotos.length < 5) {
+                  notice(dialogContext, 'Pilih minimal 5 foto produk.');
+                  return;
+                }
+                if (selectedProvince == null || selectedCity == null) {
+                  notice(dialogContext, 'Pilih provinsi dan kota/kabupaten toko.');
+                  return;
+                }
+
                 Navigator.pop(dialogContext, {
-                  'name': nameController.text.trim(), 'category': category,
-                  'price': _parseNominal(priceController.text).toString(), 'stock': stockController.text.trim(),
+                  'name': nameController.text.trim(),
+                  'category': category,
+                  'price': _parseNominal(priceController.text).toString(),
+                  'stock': stockValue.toString(),
                   'deposit': _parseNominal(depositController.text).toString(),
-                  'condition': condition, 'location': locationController.text.trim(),
-                  'description': descriptionController.text.trim(), 'status': 'Tersedia'
+                  'condition': condition,
+                  'province': selectedProvince!,
+                  'location': selectedCity!,
+                  'description': descriptionController.text.trim(),
+                  'status': 'Tersedia',
+                  'photosBase64': jsonEncode(selectedPhotos),
+                  'imageBase64': selectedPhotos.first,
                 });
               },
               child: const Text('Simpan'),
@@ -1410,9 +2067,16 @@ class _OwnerHomePageState extends State<OwnerHomePage> {
         ),
       ),
     );
-    if (result != null && mounted) setState(() => products.insert(0, result));
-    nameController.dispose(); priceController.dispose(); stockController.dispose();
-    depositController.dispose(); locationController.dispose(); descriptionController.dispose();
+
+    if (result != null && mounted) {
+      setState(() => products.insert(0, result));
+    }
+
+    nameController.dispose();
+    priceController.dispose();
+    stockController.dispose();
+    depositController.dispose();
+    descriptionController.dispose();
   }
 
   @override
@@ -2016,8 +2680,28 @@ class OwnerProductsPage extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(17), border: Border.all(color: kayu.withValues(alpha: .10))),
       child: Row(children: [
-        Container(width: 64, height: 74, decoration: BoxDecoration(color: const Color(0xFFE8D9C7), borderRadius: BorderRadius.circular(12)),
-          child: const Icon(Icons.checkroom_outlined, color: kayu, size: 30)),
+        Container(
+          width: 64,
+          height: 74,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: const Color(0xFFE8D9C7),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: ((p['imageBase64'] ?? '').isNotEmpty ||
+                  _decodeProductPhotos(p).isNotEmpty)
+              ? Image.memory(
+                  base64Decode(
+                    (p['imageBase64'] ?? '').isNotEmpty
+                        ? p['imageBase64']!
+                        : _decodeProductPhotos(p).first,
+                  ),
+                  fit: BoxFit.cover,
+                  errorBuilder: (context, error, stackTrace) =>
+                      const Icon(Icons.checkroom_outlined, color: kayu, size: 30),
+                )
+              : const Icon(Icons.checkroom_outlined, color: kayu, size: 30),
+        ),
         const SizedBox(width: 12),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(p['name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w900, color: teks)),
