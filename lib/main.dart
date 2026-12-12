@@ -18,7 +18,6 @@ const List<String> ragamNusaCategories = [
   'Properti Event & Wedding',
   'Properti Kuliner',
   'Perlengkapan Workshop Kriya',
-  'Transportasi Tradisional',
 ];
 
 // Data wilayah contoh. Untuk produksi, gunakan API/database wilayah Indonesia.
@@ -35,6 +34,10 @@ const Map<String, List<String>> wilayahIndonesia = {
   'Kalimantan Barat': ['Pontianak', 'Singkawang', 'Kubu Raya'],
 };
 final List<String> daftarProvinsi = wilayahIndonesia.keys.toList()..sort();
+
+// Produk baru dibagikan ke katalog penyewa selama sesi aplikasi berjalan.
+// Penyimpanan permanen tetap memerlukan sinkronisasi backend/database.
+final List<Map<String, String>> ragamNusaSharedProducts = [];
 
 List<String> _decodeProductPhotos(Map<String, String> product) {
   final raw = product['photosBase64'];
@@ -58,6 +61,46 @@ String? _provinceForCity(String? city) {
     if (entry.value.contains(city)) return entry.key;
   }
   return null;
+}
+
+Widget _productImage(
+  String source, {
+  double? width,
+  double? height,
+  BoxFit fit = BoxFit.cover,
+}) {
+  Widget fallback() => Container(
+        width: width,
+        height: height,
+        color: const Color(0xFFE8D9C7),
+        alignment: Alignment.center,
+        child: const Icon(Icons.checkroom_outlined, color: kayu, size: 42),
+      );
+
+  if (source.startsWith('https://') || source.startsWith('http://')) {
+    return Image.network(
+      source,
+      width: width,
+      height: height,
+      fit: fit,
+      errorBuilder: (_, _, _) => fallback(),
+    );
+  }
+
+  try {
+    final base64Source = source.startsWith('data:') && source.contains(',')
+        ? source.substring(source.indexOf(',') + 1)
+        : source;
+    return Image.memory(
+      base64Decode(base64Source),
+      width: width,
+      height: height,
+      fit: fit,
+      errorBuilder: (_, _, _) => fallback(),
+    );
+  } catch (_) {
+    return fallback();
+  }
 }
 
 
@@ -361,52 +404,50 @@ class _LoginPageState extends State<LoginPage> {
                     Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ForgotPasswordPage())), child: const Text('Lupa kata sandi?'))),
                     const SizedBox(height: 8),
 PrimaryButton('Masuk', () async {
+  final loginContext = context;
   final emailText = email.text.trim();
   final passwordText = password.text.trim();
 
   if (emailText.isEmpty || passwordText.isEmpty) {
-    notice(context, 'Email dan kata sandi wajib diisi.');
+    notice(loginContext, 'Email dan kata sandi wajib diisi.');
     return;
   }
 
-  notice(context, 'Sedang menghubungi server...');
+  notice(loginContext, 'Sedang menghubungi server...');
 
   try {
-    // 🚀 Panggil API Backend kamu
     final result = await ApiService.login(emailText, passwordText);
+    if (!loginContext.mounted) return;
 
     if (result['success'] == true) {
-      notice(context, 'Login berhasil!');
-
-      // Ambil nama pengguna asli dari respon backend
-      final userName = result['data']['name'] ?? 'Pengguna';
-      final role = result['data']['role'];
+      final data = result['data'];
+      final userName = data is Map ? data['name'] ?? 'Pengguna' : 'Pengguna';
+      final role = data is Map ? data['role'] : null;
 
       if (role == 'owner') {
         Navigator.pushReplacement(
-          context,
+          loginContext,
           MaterialPageRoute(
             builder: (_) => OwnerHomePage(
-              ownerName: userName,
+              ownerName: userName.toString(),
               shopName: 'Toko $userName',
             ),
           ),
         );
       } else {
         Navigator.pushReplacement(
-          context,
+          loginContext,
           MaterialPageRoute(
-            builder: (_) => RenterHomePage(
-              userName: userName,
-            ),
+            builder: (_) => RenterHomePage(userName: userName.toString()),
           ),
         );
       }
     } else {
-      notice(context, result['message'] ?? 'Login gagal.');
+      notice(loginContext, result['message'] ?? 'Login gagal.');
     }
   } catch (e) {
-    notice(context, 'Gagal terhubung ke server: $e');
+    if (!loginContext.mounted) return;
+    notice(loginContext, 'Gagal terhubung ke server: $e');
   }
 }),
                     const SizedBox(height: 12),
@@ -950,8 +991,7 @@ class _ProductMiniCard extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(14),
-            child: Image.network(imageUrl, height: 125, width: 158, fit: BoxFit.cover,
-              errorBuilder: (context, error, stackTrace) => Container(height: 125, color: const Color(0xFFE8D9C7), child: const Center(child: Icon(Icons.checkroom_outlined, size: 42, color: kayu)))),
+            child: _productImage(imageUrl, height: 125, width: 158),
           ),
           const SizedBox(height: 7),
           Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, color: teks)),
@@ -965,21 +1005,11 @@ class _ProductMiniCard extends StatelessWidget {
 
 class _CatalogItem {
   final String title, category, price, city, province, imageUrl, store;
+  final List<String> imageUrls;
   final double rating, distanceKm;
   const _CatalogItem(this.title, this.category, this.price, this.city, this.province, this.imageUrl,
-      {required this.store, required this.rating, required this.distanceKm});
+      {required this.store, required this.rating, required this.distanceKm, this.imageUrls = const []});
 }
-
-// Beberapa toko dapat menawarkan produk yang sama dengan harga dan rating berbeda.
-final List<_CatalogItem> _catalogItems = [
-  _CatalogItem('Paket Busana Adat Bali', 'Pakaian Adat', '150000', 'Denpasar', 'Bali', 'https://images.unsplash.com/photo-1590736969955-71cc94901144?w=600', store: 'Sanggar Sekar Bali', rating: 4.9, distanceKm: 12),
-  _CatalogItem('Paket Busana Adat Bali', 'Pakaian Adat', '120000', 'Surabaya', 'Jawa Timur', 'https://images.unsplash.com/photo-1590736969955-71cc94901144?w=600', store: 'Galeri Laras Budaya', rating: 4.7, distanceKm: 35),
-  _CatalogItem('Paket Busana Adat Bali', 'Pakaian Adat', '175000', 'Bandung', 'Jawa Barat', 'https://images.unsplash.com/photo-1590736969955-71cc94901144?w=600', store: 'Pusaka Nusantara', rating: 4.8, distanceKm: 120),
-  _CatalogItem('Gamelan Mini', 'Alat Musik Tradisional', '250000', 'Yogyakarta', 'DI Yogyakarta', 'https://images.unsplash.com/photo-1511379938547-c1f69419868d?w=600', store: 'Toko Sari Budaya', rating: 4.8, distanceKm: 8),
-  _CatalogItem('Gebyok Pelaminan Jawa', 'Properti Event & Wedding', '750000', 'Surakarta', 'Jawa Tengah', 'https://images.unsplash.com/photo-1519741497674-611481863552?w=600', store: 'Pawon Jawa', rating: 4.9, distanceKm: 75),
-  _CatalogItem('Set Alat Saji Tumpeng Tradisional', 'Properti Kuliner', '100000', 'Yogyakarta', 'DI Yogyakarta', 'https://images.unsplash.com/photo-1547592180-85f173990554?w=600', store: 'Dapur Tradisi', rating: 4.6, distanceKm: 10),
-  _CatalogItem('Paket Alat Membatik', 'Perlengkapan Workshop Kriya', '125000', 'Pekalongan', 'Jawa Tengah', 'https://images.unsplash.com/photo-1452860606245-08befc0ff44b?w=600', store: 'Batik Lestari', rating: 4.9, distanceKm: 90),
-];
 
 class ExplorePage extends StatefulWidget {
   const ExplorePage({super.key});
@@ -987,67 +1017,393 @@ class ExplorePage extends StatefulWidget {
   State<ExplorePage> createState() => _ExplorePageState();
 }
 
+
+
 class _ExplorePageState extends State<ExplorePage> {
   String category = 'Semua';
   String query = '';
   String province = 'Seluruh Indonesia';
   String city = 'Semua kota';
   String sortBy = 'Rekomendasi';
+
   final categories = ['Semua', ...ragamNusaCategories];
-  final sortOptions = const ['Rekomendasi', 'Terdekat', 'Terjauh', 'Termurah', 'Termahal', 'Rating tertinggi'];
+
+  final sortOptions = const [
+    'Rekomendasi',
+    'Terdekat',
+    'Terjauh',
+    'Termurah',
+    'Termahal',
+    'Rating tertinggi',
+  ];
+
+  List<_CatalogItem> catalog = [];
+  bool isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProducts();
+  }
+
+  Future<void> _loadProducts() async {
+    setState(() => isLoading = true);
+
+    final products = await ApiService.getProducts();
+
+    final categoryNames = {
+      1: ragamNusaCategories[0],
+      2: ragamNusaCategories[1],
+      3: ragamNusaCategories[2],
+      4: ragamNusaCategories[3],
+      5: ragamNusaCategories[4],
+    };
+
+    final List<_CatalogItem> loadedProducts = [];
+
+    for (final item in products) {
+      final product = Map<String, dynamic>.from(item);
+
+      final stock = int.tryParse('${product['stock'] ?? 0}') ?? 0;
+
+      if (stock <= 0 || product['status'] != 'active') {
+        continue;
+      }
+
+      final categoryId =
+          int.tryParse('${product['category_id'] ?? 0}') ?? 0;
+
+      final categoryName =
+          categoryNames[categoryId] ??
+          product['category_name']?.toString() ??
+          'Kategori lainnya';
+
+      final productName =
+          product['name']?.toString() ?? 'Produk budaya';
+
+      final location =
+          product['location']?.toString() ?? '';
+
+      final provinceName =
+          _provinceForCity(location) ?? '';
+
+      final rawPrice =
+          product['price_per_day'] ?? 0;
+
+      final priceValue =
+          double.tryParse('$rawPrice')?.round() ?? 0;
+
+      final rawPhotos = product['photos'];
+
+      final List<String> photos = rawPhotos is List
+          ? rawPhotos
+              .where((photo) => photo != null && photo.toString().isNotEmpty)
+              .map((photo) => photo.toString())
+              .toList()
+          : [];
+
+      loadedProducts.add(
+        _CatalogItem(
+          productName,
+          categoryName,
+          priceValue.toString(),
+          location,
+          provinceName,
+          photos.isNotEmpty ? photos.first : '',
+          store: '',
+          rating: 0,
+          distanceKm: 0,
+          imageUrls: photos,
+        ),
+      );
+    }
+
+    if (!mounted) return;
+
+    setState(() {
+      catalog = loadedProducts;
+      isLoading = false;
+    });
+  }
+
+  int _priceValue(String price) {
+    return double.tryParse(price)?.round() ?? 0;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final shown = _catalogItems.where((p) =>
-      (category == 'Semua' || p.category == category) &&
-      (province == 'Seluruh Indonesia' || p.province == province) &&
-      (city == 'Semua kota' || p.city == city) &&
-      ('${p.title} ${p.category} ${p.city} ${p.province} ${p.store}'.toLowerCase().contains(query.toLowerCase()))).toList();
-    final List<String> availableCities = province == 'Seluruh Indonesia'
-        ? (wilayahIndonesia.values.expand((e) => e).toSet().toList()..sort())
-        : (wilayahIndonesia[province] ?? <String>[]);
+    final shown = catalog.where((p) {
+      final matchesCategory =
+          category == 'Semua' || p.category == category;
+
+      final matchesProvince =
+          province == 'Seluruh Indonesia' ||
+          p.province == province;
+
+      final matchesCity =
+          city == 'Semua kota' || p.city == city;
+
+      final searchable =
+          '${p.title} ${p.category} ${p.city} ${p.province}'
+              .toLowerCase();
+
+      final matchesQuery =
+          searchable.contains(query.toLowerCase());
+
+      return matchesCategory &&
+          matchesProvince &&
+          matchesCity &&
+          matchesQuery;
+    }).toList();
+
+    final List<String> availableCities =
+        province == 'Seluruh Indonesia'
+            ? (wilayahIndonesia.values
+                .expand((e) => e)
+                .toSet()
+                .toList()
+              ..sort())
+            : (wilayahIndonesia[province] ?? <String>[]);
+
     switch (sortBy) {
-      case 'Terdekat': shown.sort((a, b) => a.distanceKm.compareTo(b.distanceKm)); break;
-      case 'Terjauh': shown.sort((a, b) => b.distanceKm.compareTo(a.distanceKm)); break;
-      case 'Termurah': shown.sort((a, b) => int.parse(a.price).compareTo(int.parse(b.price))); break;
-      case 'Termahal': shown.sort((a, b) => int.parse(b.price).compareTo(int.parse(a.price))); break;
-      case 'Rating tertinggi': shown.sort((a, b) => b.rating.compareTo(a.rating)); break;
+      case 'Termurah':
+        shown.sort(
+          (a, b) => _priceValue(a.price).compareTo(_priceValue(b.price)),
+        );
+        break;
+
+      case 'Termahal':
+        shown.sort(
+          (a, b) => _priceValue(b.price).compareTo(_priceValue(a.price)),
+        );
+        break;
+
+      // Jarak dan rating belum tersedia dari API.
+      // Urutan asli database tetap digunakan untuk pilihan ini.
     }
-    return ListView(padding: const EdgeInsets.all(18), children: [
-      const Text('Jelajahi Budaya Nusantara', style: TextStyle(fontSize: 25, fontWeight: FontWeight.w900, color: teks)),
-      const SizedBox(height: 5),
-      const Text('Temukan lima jenis persewaan produk budaya dari berbagai daerah Indonesia.', style: TextStyle(color: Color(0xFF78695D), height: 1.4)),
-      const SizedBox(height: 14),
-      TextField(onChanged: (v) => setState(() => query = v), decoration: InputDecoration(hintText: 'Cari produk, kategori, atau daerah...', prefixIcon: const Icon(Icons.search), filled: true, fillColor: Colors.white, border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none))),
-      const SizedBox(height: 12),
-      DropdownButtonFormField<String>(initialValue: province, decoration: const InputDecoration(labelText: 'Provinsi toko', prefixIcon: Icon(Icons.map_outlined)), items: ['Seluruh Indonesia', ...daftarProvinsi].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: (v) => setState(() { province = v ?? province; city = 'Semua kota'; })),
-      const SizedBox(height: 10),
-      DropdownButtonFormField<String>(initialValue: city, decoration: const InputDecoration(labelText: 'Kota/Kabupaten toko', prefixIcon: Icon(Icons.location_city_outlined)), items: ['Semua kota', ...availableCities].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: (v) => setState(() => city = v ?? city)),
-      const SizedBox(height: 10),
-      DropdownButtonFormField<String>(initialValue: sortBy, decoration: const InputDecoration(labelText: 'Urutkan produk', prefixIcon: Icon(Icons.sort)), items: sortOptions.map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: (v) => setState(() => sortBy = v ?? sortBy)),
-      const SizedBox(height: 14),
-      SizedBox(
-        height: 40,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          children: categories.map((c) => Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              label: Text(c),
-              selected: category == c,
-              selectedColor: const Color(0xFFE6D4C0),
-              onSelected: (_) => setState(() => category = c),
-            ),
-          )).toList(),
+
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        const Text(
+          'Jelajahi Budaya Nusantara',
+          style: TextStyle(
+            fontSize: 25,
+            fontWeight: FontWeight.w900,
+            color: teks,
+          ),
         ),
-      ),
-      const SizedBox(height: 12),
-      Container(padding: const EdgeInsets.all(13), decoration: BoxDecoration(color: const Color(0xFFEDE2D0), borderRadius: BorderRadius.circular(14)), child: const Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Icon(Icons.local_shipping_outlined, color: kayu), SizedBox(width: 10), Expanded(child: Text('Katalog lintas daerah Indonesia. Pengiriman antardaerah dapat dipilih sesuai jangkauan pemilik dan jasa ekspedisi; ketersediaan ongkir perlu dikonfirmasi sebelum transaksi.', style: TextStyle(color: teks, fontSize: 12, height: 1.4)))])),
-      const SizedBox(height: 14),
-      Row(children: [Expanded(child: Text('${shown.length} produk ditemukan', style: const TextStyle(fontWeight: FontWeight.w800, color: teks))), const Icon(Icons.grid_view_rounded, color: terracotta)]),
-      const SizedBox(height: 10),
-      if (shown.isEmpty) const Padding(padding: EdgeInsets.all(28), child: Center(child: Text('Produk tidak ditemukan. Coba ubah kata kunci atau filter.')))
-      else GridView.builder(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), itemCount: shown.length, gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, crossAxisSpacing: 12, mainAxisSpacing: 14, childAspectRatio: .64), itemBuilder: (context, i) { final p = shown[i]; return _ExploreProduct(title: p.title, category: p.category, price: 'Rp${_rupiah(int.parse(p.price)).substring(2)}', location: p.city, imageUrl: p.imageUrl, province: p.province, store: p.store, rating: p.rating); }),
-    ]);
+        const SizedBox(height: 5),
+        const Text(
+          'Temukan lima jenis persewaan produk budaya dari berbagai daerah Indonesia.',
+          style: TextStyle(
+            color: Color(0xFF78695D),
+            height: 1.4,
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        TextField(
+          onChanged: (v) => setState(() => query = v),
+          decoration: InputDecoration(
+            hintText: 'Cari produk, kategori, atau daerah...',
+            prefixIcon: const Icon(Icons.search),
+            filled: true,
+            fillColor: Colors.white,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        DropdownButtonFormField<String>(
+          initialValue: province,
+          decoration: const InputDecoration(
+            labelText: 'Provinsi toko',
+            prefixIcon: Icon(Icons.map_outlined),
+          ),
+          items: [
+            'Seluruh Indonesia',
+            ...daftarProvinsi,
+          ].map((v) {
+            return DropdownMenuItem(
+              value: v,
+              child: Text(v),
+            );
+          }).toList(),
+          onChanged: (v) {
+            setState(() {
+              province = v ?? province;
+              city = 'Semua kota';
+            });
+          },
+        ),
+
+        const SizedBox(height: 10),
+
+        DropdownButtonFormField<String>(
+          initialValue: city,
+          decoration: const InputDecoration(
+            labelText: 'Kota/Kabupaten toko',
+            prefixIcon: Icon(Icons.location_city_outlined),
+          ),
+          items: [
+            'Semua kota',
+            ...availableCities,
+          ].map((v) {
+            return DropdownMenuItem(
+              value: v,
+              child: Text(v),
+            );
+          }).toList(),
+          onChanged: (v) {
+            setState(() => city = v ?? city);
+          },
+        ),
+
+        const SizedBox(height: 10),
+
+        DropdownButtonFormField<String>(
+          initialValue: sortBy,
+          decoration: const InputDecoration(
+            labelText: 'Urutkan produk',
+            prefixIcon: Icon(Icons.sort),
+          ),
+          items: sortOptions.map((v) {
+            return DropdownMenuItem(
+              value: v,
+              child: Text(v),
+            );
+          }).toList(),
+          onChanged: (v) {
+            setState(() => sortBy = v ?? sortBy);
+          },
+        ),
+
+        const SizedBox(height: 14),
+
+        SizedBox(
+          height: 40,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: categories.map((c) {
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  label: Text(c),
+                  selected: category == c,
+                  selectedColor: const Color(0xFFE6D4C0),
+                  onSelected: (_) {
+                    setState(() => category = c);
+                  },
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        Container(
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            color: const Color(0xFFEDE2D0),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: const Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.local_shipping_outlined, color: kayu),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Katalog lintas daerah Indonesia. Pengiriman antardaerah dapat dipilih sesuai jangkauan pemilik dan jasa ekspedisi; ketersediaan ongkir perlu dikonfirmasi sebelum transaksi.',
+                  style: TextStyle(
+                    color: teks,
+                    fontSize: 12,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 14),
+
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                isLoading
+                    ? 'Memuat produk...'
+                    : '${shown.length} produk ditemukan',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: teks,
+                ),
+              ),
+            ),
+            IconButton(
+              onPressed: isLoading ? null : _loadProducts,
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Muat ulang produk',
+            ),
+            const Icon(Icons.grid_view_rounded, color: terracotta),
+          ],
+        ),
+
+        const SizedBox(height: 10),
+
+        if (isLoading)
+          const Padding(
+            padding: EdgeInsets.all(35),
+            child: Center(
+              child: CircularProgressIndicator(),
+            ),
+          )
+        else if (shown.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(28),
+            child: Center(
+              child: Text(
+                'Produk tidak ditemukan. Coba ubah kata kunci atau filter.',
+              ),
+            ),
+          )
+        else
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: shown.length,
+            gridDelegate:
+                const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 14,
+              childAspectRatio: .64,
+            ),
+            itemBuilder: (context, i) {
+              final p = shown[i];
+
+              return _ExploreProduct(
+                title: p.title,
+                category: p.category,
+                price: _rupiah(_priceValue(p.price)),
+                location: p.city,
+                imageUrl: p.imageUrl,
+                imageUrls: p.imageUrls,
+                province: p.province,
+                store: p.store,
+                rating: p.rating,
+              );
+            },
+          ),
+      ],
+    );
   }
 }
 
@@ -1099,21 +1455,7 @@ class _ExploreProduct extends StatelessWidget {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      Image.network(
-                        imageUrl,
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) =>
-                            Container(
-                          color: const Color(0xFFE8D9C7),
-                          child: const Center(
-                            child: Icon(
-                              Icons.festival_outlined,
-                              size: 45,
-                              color: kayu,
-                            ),
-                          ),
-                        ),
-                      ),
+                      _productImage(imageUrl),
                       Positioned(
                         left: 7,
                         top: 7,
@@ -1161,7 +1503,8 @@ class _ExploreProduct extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(store, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10, color: Color(0xFF78695D), fontWeight: FontWeight.w700)),
-              Row(children: [const Icon(Icons.star_rounded, size: 13, color: terracotta), Text(' ${rating.toStringAsFixed(1)}', style: const TextStyle(fontSize: 10, color: teks))]),
+              if (rating > 0)
+                Row(children: [const Icon(Icons.star_rounded, size: 13, color: terracotta), Text(' ${rating.toStringAsFixed(1)}', style: const TextStyle(fontSize: 10, color: teks))]),
               const SizedBox(height: 3),
               Row(
                 children: [
@@ -1265,12 +1608,10 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
                   controller: _photoController,
                   itemCount: photos.length,
                   onPageChanged: (index) => setState(() => _currentPhoto = index),
-                  itemBuilder: (context, index) => Image.network(
-                    photos[index], width: double.infinity, height: 280, fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => Container(
-                      color: const Color(0xFFE8D9C7),
-                      child: const Center(child: Icon(Icons.checkroom_outlined, size: 80, color: kayu)),
-                    ),
+                  itemBuilder: (context, index) => _productImage(
+                    photos[index],
+                    width: double.infinity,
+                    height: 280,
                   ),
                 ),
                 if (photos.length > 1)
@@ -1997,8 +2338,7 @@ class _OwnerHomePageState extends State<OwnerHomePage> {
                         ? null
                         : (v) => setDialogState(() => selectedCity = v),
                   ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
+                  const SizedBox(height: 10),DropdownButtonFormField<String>(
                     initialValue: condition,
                     decoration:
                         const InputDecoration(labelText: 'Kondisi barang'),
@@ -2069,7 +2409,10 @@ class _OwnerHomePageState extends State<OwnerHomePage> {
     );
 
     if (result != null && mounted) {
-      setState(() => products.insert(0, result));
+      setState(() {
+        products.insert(0, result);
+        ragamNusaSharedProducts.insert(0, result);
+      });
     }
 
     nameController.dispose();
@@ -2690,15 +3033,12 @@ class OwnerProductsPage extends StatelessWidget {
           ),
           child: ((p['imageBase64'] ?? '').isNotEmpty ||
                   _decodeProductPhotos(p).isNotEmpty)
-              ? Image.memory(
-                  base64Decode(
-                    (p['imageBase64'] ?? '').isNotEmpty
-                        ? p['imageBase64']!
-                        : _decodeProductPhotos(p).first,
-                  ),
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) =>
-                      const Icon(Icons.checkroom_outlined, color: kayu, size: 30),
+              ? _productImage(
+                  (p['imageBase64'] ?? '').isNotEmpty
+                      ? p['imageBase64']!
+                      : _decodeProductPhotos(p).first,
+                  width: 64,
+                  height: 74,
                 )
               : const Icon(Icons.checkroom_outlined, color: kayu, size: 30),
         ),
@@ -2719,7 +3059,11 @@ class OwnerProductsPage extends StatelessWidget {
           onSelected: (v) {
             if (v == 'edit') { onEdit(p); }
             if (v == 'toggle') { p['status'] = p['status'] == 'Tersedia' ? 'Disembunyikan' : 'Tersedia'; onChanged(); }
-            if (v == 'delete') { products.remove(p); onChanged(); }
+            if (v == 'delete') {
+              products.remove(p);
+              ragamNusaSharedProducts.remove(p);
+              onChanged();
+            }
           },
           itemBuilder: (_) => [
             const PopupMenuItem(value: 'edit', child: Text('Edit nama, harga & stok')),
@@ -2997,8 +3341,7 @@ class OwnerPerformancePage extends StatelessWidget {
         _performanceBar('September', 1, '38 sewa'),
       ])),
       const SizedBox(height: 22),
-      const Text('Produk populer', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: teks)),
-      const SizedBox(height: 10),
+      const Text('Produk populer', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: teks)),const SizedBox(height: 10),
       _surface(Column(children: [
         _popularProduct('Paket Busana Adat Bali', '18 kali disewa', .86), const Divider(height: 22),
         _popularProduct('Gamelan Mini', '12 kali disewa', .62), const Divider(height: 22),

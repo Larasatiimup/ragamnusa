@@ -11,7 +11,7 @@ class ApiService {
 
   // Header helper dengan token
   static Map<String, String> _headers({bool withAuth = true}) {
-    final headers = {'Content-Type': 'application/json'};
+    final headers = {'Content-Type': 'application/json', 'ngrok-skip-browser-warning': 'true',};
     if (withAuth && token != null && token!.isNotEmpty) {
       headers['Authorization'] = 'Bearer $token';
     }
@@ -115,24 +115,103 @@ class ApiService {
       final res = await http.post(
         Uri.parse('$baseUrl/add_product.php'),
         headers: _headers(),
-        body: jsonEncode({
-          'name': name,
-          'category_id': categoryId,
-          'description': description,
-          'price_per_day': pricePerDay,
-          'deposit_amount': depositAmount,
-          'stock': stock,
-          'condition_status': conditionStatus,
-          'location': location,
-          'province': province,
-          'photos': photos ?? [],
-        }),
+       body: jsonEncode({
+  'name': name,
+  'category_id': categoryId,
+  'description': description,
+  'price_per_day': pricePerDay,
+  'deposit': depositAmount,
+  'stock': stock,
+  'condition_status': conditionStatus,
+  'location': location,
+  'photos': photos ?? [],
+}),
       );
       return jsonDecode(res.body);
     } catch (e) {
       return {'success': false, 'message': 'Gagal tambah produk: $e'};
     }
   }
+
+// Ambil semua produk milik Owner
+static Future<List<dynamic>> getMyProducts() async {
+  try {
+    final res = await http.get(
+      Uri.parse('$baseUrl/my_products.php'),
+      headers: _headers(),
+    );
+
+    final data = jsonDecode(res.body);
+
+    if (data['success'] == true && data['data'] != null) {
+      return data['data'];
+    }
+
+    return [];
+  } catch (e) {
+    print('Gagal mengambil produk Owner: $e');
+    return [];
+  }
+}
+
+// Edit produk milik Owner
+static Future<Map<String, dynamic>> updateProduct({
+  required int productId,
+  required String name,
+  required int categoryId,
+  required String description,
+  required double pricePerDay,
+  required double depositAmount,
+  required int stock,
+  required String conditionStatus,
+  required String location,
+  List<String>? photos,
+}) async {
+  try {
+    final res = await http.post(
+      Uri.parse('$baseUrl/update_product.php'),
+      headers: _headers(),
+      body: jsonEncode({
+        'product_id': productId,
+        'name': name,
+        'category_id': categoryId,
+        'description': description,
+        'price_per_day': pricePerDay,
+        'deposit': depositAmount,
+        'stock': stock,
+        'condition_status': conditionStatus,
+        'location': location,
+       if (photos != null) 'photos': photos,
+      }),
+    );
+
+    return jsonDecode(res.body);
+  } catch (e) {
+    return {'success': false, 'message': 'Gagal mengedit produk: $e'};
+  }
+}
+
+// Hapus produk milik Owner
+static Future<Map<String, dynamic>> deleteProduct({
+  required int productId,
+}) async {
+  try {
+    final res = await http.post(
+      Uri.parse('$baseUrl/delete_product.php'),
+      headers: _headers(),
+      body: jsonEncode({
+        'product_id': productId,
+      }),
+    );
+
+    return jsonDecode(res.body);
+  } catch (e) {
+    return {
+      'success': false,
+      'message': 'Gagal menghapus produk: $e',
+    };
+  }
+}
 
   // ================= 4. PENYEWAAN / BOOKING =================
   // Buat sewa baru
