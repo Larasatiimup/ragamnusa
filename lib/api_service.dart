@@ -64,24 +64,47 @@ class ApiService {
 
   // ================= 2. KATALOG PRODUK =================
   // Ambil semua produk dari database
-  static Future<List<dynamic>> getProducts({int? categoryId, String? search}) async {
-    try {
-      String url = '$baseUrl/products.php';
-      List<String> params = [];
-      if (categoryId != null) params.add('category_id=$categoryId');
-      if (search != null && search.isNotEmpty) params.add('search=${Uri.encodeComponent(search)}');
-      if (params.isNotEmpty) url += '?${params.join('&')}';
+  
+static Future<List<dynamic>> getProducts({
+  int? categoryId,
+  String? search,
+}) async {
+  try {
+    final uri = Uri.parse('$baseUrl/products.php').replace(
+      queryParameters: {
+        if (categoryId != null) 'category_id': '$categoryId',
+        if (search != null && search.isNotEmpty) 'search': search,
+      },
+    );
 
-      final res = await http.get(Uri.parse(url), headers: _headers(withAuth: false));
-      final data = jsonDecode(res.body);
-      if (data['success'] == true && data['data'] != null) {
-        return data['data'];
-      }
-      return [];
-    } catch (e) {
+    final res = await http.get(
+      uri,
+      headers: _headers(withAuth: false),
+    );
+
+    print('STATUS PRODUCTS: ${res.statusCode}');
+    print('RESPONSE PRODUCTS: ${res.body}');
+
+    if (res.statusCode != 200) {
+      print('API PRODUCTS gagal merespons dengan status 200.');
       return [];
     }
+
+    final data = jsonDecode(res.body);
+
+    if (data is Map &&
+        data['success'] == true &&
+        data['data'] is List) {
+      return List<dynamic>.from(data['data']);
+    }
+
+    print('Format respons API PRODUCTS tidak sesuai.');
+    return [];
+  } catch (e) {
+    print('ERROR GET PRODUCTS: $e');
+    return [];
   }
+}
 
   // Ambil kategori budaya
   static Future<List<dynamic>> getCategories() async {

@@ -2408,12 +2408,54 @@ class _OwnerHomePageState extends State<OwnerHomePage> {
       ),
     );
 
-    if (result != null && mounted) {
-      setState(() {
-        products.insert(0, result);
-        ragamNusaSharedProducts.insert(0, result);
-      });
-    }
+    
+if (result != null && mounted) {
+  final categoryId = ragamNusaCategories.indexOf(
+        result['category']!,
+      ) + 1;
+
+  final conditionMap = {
+    'Sangat baik': 'new',
+    'Baik': 'good',
+    'Cukup baik': 'fair',
+  };
+
+  final photos = List<String>.from(
+    jsonDecode(result['photosBase64']!),
+  );
+
+  final response = await ApiService.addProduct(
+    name: result['name']!,
+    categoryId: categoryId,
+    description: result['description']!,
+    pricePerDay: _parseNominal(result['price']!).toDouble(),
+    depositAmount: _parseNominal(result['deposit']!).toDouble(),
+    stock: int.parse(result['stock']!),
+    conditionStatus: conditionMap[result['condition']] ?? 'good',
+    location: result['location']!,
+    province: result['province']!,
+    photos: photos,
+  );
+
+  if (!mounted) return;
+
+  if (response['success'] == true) {
+    final savedProduct = Map<String, String>.from(result);
+
+    setState(() {
+      products.insert(0, savedProduct);
+      ragamNusaSharedProducts.insert(0, savedProduct);
+    });
+
+    notice(context, 'Produk berhasil disimpan ke database.');
+  } else {
+    notice(
+      context,
+      response['message']?.toString() ??
+          'Gagal menyimpan produk ke database.',
+    );
+  }
+}
 
     nameController.dispose();
     priceController.dispose();
