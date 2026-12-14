@@ -1798,6 +1798,19 @@ class _OwnerHomePageState extends State<OwnerHomePage> {
     return value.toString();
   }
 
+  String _ownerNominalText(dynamic value) {
+  if (value == null) return '0';
+
+  final parsed = num.tryParse(value.toString());
+
+  if (parsed != null) {
+    return parsed.toInt().toString();
+  }
+
+  final digits = value.toString().replaceAll(RegExp(r'[^0-9]'), '');
+  return int.tryParse(digits)?.toString() ?? '0';
+}
+
   List<String> _ownerPhotos(Map<String, dynamic> item) {
     final rawPhotos = item['photos'] ?? item['product_images'];
 
@@ -1859,14 +1872,12 @@ class _OwnerHomePageState extends State<OwnerHomePage> {
         item['category_name'] ?? item['category'],
         'Kategori lainnya',
       ),
-      'price': _ownerText(
-        item['price_per_day'] ?? item['price'],
-        '0',
-      ),
-      'deposit': _ownerText(
-        item['deposit'] ?? item['deposit_amount'],
-        '0',
-      ),
+      'price': _ownerNominalText(
+  item['price_per_day'] ?? item['price'],
+),
+'deposit': _ownerNominalText(
+  item['deposit'] ?? item['deposit_amount'],
+),
       'stock': _ownerText(item['stock'], '0'),
       'condition': condition,
       'location': location,
