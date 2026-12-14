@@ -1778,19 +1778,133 @@ class OwnerHomePage extends StatefulWidget {
 
 class _OwnerHomePageState extends State<OwnerHomePage> {
   int tab = 0;
-  final List<Map<String, String>> products = [
-    {'name': 'Paket Busana Adat Bali', 'category': 'Pakaian Adat', 'price': '150000', 'deposit': '100000', 'stock': '5', 'condition': 'Sangat baik', 'location': 'Denpasar', 'description': 'Paket busana adat Bali. Ukuran dan kelengkapan dikonfirmasi sebelum sewa.', 'status': 'Tersedia'},
-    {'name': 'Gamelan Mini', 'category': 'Alat Musik Tradisional', 'price': '250000', 'deposit': '300000', 'stock': '2', 'condition': 'Baik', 'location': 'Yogyakarta', 'description': 'Set gamelan mini. Harap gunakan kemasan pelindung dan tangani instrumen dengan hati-hati.', 'status': 'Tersedia'},
-    {'name': 'Gebyok Pelaminan Jawa', 'category': 'Properti Event & Wedding', 'price': '750000', 'deposit': '500000', 'stock': '1', 'condition': 'Baik', 'location': 'Surakarta', 'description': 'Properti dekorasi pelaminan. Biaya angkut, instalasi, dan bongkar dikonfirmasi terpisah.', 'status': 'Tersedia'},
-    {'name': 'Set Alat Saji Tumpeng Tradisional', 'category': 'Properti Kuliner', 'price': '100000', 'deposit': '75000', 'stock': '4', 'condition': 'Sangat baik', 'location': 'Yogyakarta', 'description': 'Set alat saji tumpeng. Dikembalikan dalam keadaan bersih dan lengkap.', 'status': 'Tersedia'},
-    {'name': 'Paket Alat Membatik', 'category': 'Perlengkapan Workshop Kriya', 'price': '125000', 'deposit': '100000', 'stock': '8', 'condition': 'Baik', 'location': 'Pekalongan', 'description': 'Paket alat membatik untuk kegiatan workshop. Bahan habis pakai dihitung terpisah.', 'status': 'Tersedia'},
-  ];
+  final List<Map<String, String>> products = [];
   final List<Map<String, String>> orders = [
     {'customer': 'Sari Wulandari', 'product': 'Paket Busana Adat Bali', 'date': '3–6 Okt 2026', 'total': '450000', 'status': 'Menunggu Konfirmasi'},
     {'customer': 'Budi Santoso', 'product': 'Gamelan Mini', 'date': '8–10 Okt 2026', 'total': '300000', 'status': 'Dikonfirmasi'},
     {'customer': 'Rina Kartika', 'product': 'Paket Alat Membatik', 'date': '12–14 Okt 2026', 'total': '225000', 'status': 'Sedang Disewa'},
   ];
 
+
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMyProducts();
+  }
+
+  String _ownerText(dynamic value, [String fallback = '']) {
+    if (value == null) return fallback;
+    return value.toString();
+  }
+
+  List<String> _ownerPhotos(Map<String, dynamic> item) {
+    final rawPhotos = item['photos'] ?? item['product_images'];
+
+    if (rawPhotos is List) {
+      return rawPhotos
+          .where((photo) => photo != null && photo.toString().isNotEmpty)
+          .map((photo) => photo.toString())
+          .toList();
+    }
+
+    if (rawPhotos is String && rawPhotos.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawPhotos);
+        if (decoded is List) {
+          return decoded
+              .where((photo) => photo != null && photo.toString().isNotEmpty)
+              .map((photo) => photo.toString())
+              .toList();
+        }
+      } catch (_) {
+        // Abaikan format foto yang tidak valid.
+      }
+    }
+
+    return <String>[];
+  }
+
+  Map<String, String> _mapOwnerProduct(Map<String, dynamic> item) {
+    final photos = _ownerPhotos(item);
+    final location = _ownerText(item['location']);
+    final rawCondition = _ownerText(item['condition_status']).toLowerCase();
+
+    String condition;
+    switch (rawCondition) {
+      case 'new':
+        condition = 'Sangat baik';
+        break;
+      case 'fair':
+        condition = 'Cukup baik';
+        break;
+      case 'good':
+        condition = 'Baik';
+        break;
+      default:
+        condition = _ownerText(item['condition_status'], 'Baik');
+    }
+
+    final rawStatus = _ownerText(item['status'], 'active').toLowerCase();
+    final displayStatus = rawStatus == 'inactive' || rawStatus == 'hidden'
+        ? 'Disembunyikan'
+        : rawStatus == 'active' || rawStatus == 'available'
+            ? 'Tersedia'
+            : _ownerText(item['status'], 'Tersedia');
+
+    return <String, String>{
+      'product_id': _ownerText(item['product_id'] ?? item['id']),
+      'name': _ownerText(item['name'], 'Produk tanpa nama'),
+      'category': _ownerText(
+        item['category_name'] ?? item['category'],
+        'Kategori lainnya',
+      ),
+      'price': _ownerText(
+        item['price_per_day'] ?? item['price'],
+        '0',
+      ),
+      'deposit': _ownerText(
+        item['deposit'] ?? item['deposit_amount'],
+        '0',
+      ),
+      'stock': _ownerText(item['stock'], '0'),
+      'condition': condition,
+      'location': location,
+      'province': _ownerText(
+        item['province'],
+        _provinceForCity(location) ?? '',
+      ),
+      'description': _ownerText(item['description']),
+      'status': displayStatus,
+      'photosBase64': jsonEncode(photos),
+      'imageBase64': photos.isNotEmpty ? photos.first : '',
+    };
+  }
+
+  Future<void> _loadMyProducts() async {
+    try {
+      final result = await ApiService.getMyProducts();
+
+      final loadedProducts = result
+          .whereType<Map>()
+          .map(
+            (item) => _mapOwnerProduct(
+              Map<String, dynamic>.from(item),
+            ),
+          )
+          .toList();
+
+      if (!mounted) return;
+
+      setState(() {
+        products
+          ..clear()
+          ..addAll(loadedProducts);
+      });
+    } catch (e) {
+      debugPrint('Gagal memuat produk Owner: $e');
+    }
+  }
 
   Future<void> editProduct(Map<String, String> product) async {
     final name = TextEditingController(text: product['name'] ?? '');
@@ -2442,10 +2556,8 @@ if (result != null && mounted) {
   if (response['success'] == true) {
     final savedProduct = Map<String, String>.from(result);
 
-    setState(() {
-      products.insert(0, savedProduct);
-      ragamNusaSharedProducts.insert(0, savedProduct);
-    });
+    ragamNusaSharedProducts.insert(0, savedProduct);
+    await _loadMyProducts();
 
     notice(context, 'Produk berhasil disimpan ke database.');
   } else {
